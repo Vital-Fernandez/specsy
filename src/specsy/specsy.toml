@@ -1,7 +1,8 @@
 [metadata]
 name = 'specsy'
-version = "0.12.0"
+version = "0.13.0"
 emissivity_fname = 'emissivity_grids_pyneb_1.1.32_v0.10.0.nc'
+
 
 [emissivity_grid]
 line_selection = ["He2_1640A", "O3_1661A", "O3_1666A", "Ne5_3345A", "Ne5_3426A", "H1_3704A", "H1_3722A", "O2_3726A",
@@ -29,6 +30,7 @@ den_max = 5000
 den_steps = 101
 
 norm_wave = 4861.0
+
 
 [direct_method_cfg]
 temp_zones.high = ["He1", "He2", "O3", "Ar4", "Ne3", "Cl4", "C3"]
@@ -66,17 +68,72 @@ Cl3 = ["Normal",5.0,5.0,1.0,0.0]
 Ne3 = ["Normal",5.0,5.0,1.0,0.0]
 Fe3 = ["Normal",5.0,5.0,1.0,0.0]
 
+
 [stellar]
 ssp_params = ['source', 'library',
               'age', 'metallicity', 'alpha',
               'imf', 'low_imf_exp', 'high_imf_exp', 'low_imf_mass', 'high_imf_mass',
               'fpath']
-source_list = ['BPASS', 'starburst99', 'pystarburst99', 'VMS_BPASS']
+source_list = ['bpass', 'starburst99', 'pystarburst99', 'VMS_BPASS']
 
-[stellar.ssp.synthesis]
-params = ['age', 'met', 'ebv', 'amp']
-prior_lowbounds = [6.0, -3.0, 0.01, -20.0]
-prior_highbounds = [7.5, -1.5, 1.0, 1.0]
+
+[stellar.continuum.stellar_synthesis]
+param_names = ['log_age', 'log_Z', 'ebv', 'log_A'] # Sampled parameters (names of the posterior variables)
+pop_names = ['pop1', 'pop2'] # Population labels of the double-population model
+mcmc_samplers = ['DEMetropolis', 'DEMetropolisZ', 'Metropolis'] # PyMC step methods accepted by StellarSynthesis.sample
+
+# Age-Z grid diagnostic (fit_age_Z_grid): free parameters at each node, maximum bands and chi2 weightings
+grid_free_params = ['ebv', 'log_A']
+grid_weightings = ['pixel', 'band']
+grid_max_bands = 4
+
+# log10(M/Msun) limits of the automatic log(A) prior bounds
+log_mass_bounds = [3.0, 13.0]
+
+# Analysis labels stored in the trace
+[stellar.continuum.stellar_synthesis.analysis_types]
+single = 'population_synthesis'
+double = 'double_pop_model'
+grid = 'age_Z_grid_chi2'
+
+
+# Defaults of StellarSynthesis.prepare_inputs (initial values) and StellarSynthesis.sample (sampling).
+# TOML has no null: leave rng_seed out for a random seed.
+# step_scale: a float (S = step_scale * |p0|), an inline table with absolute values
+#             {log_age = 0.05, log_Z = 0.05, ebv = 0.02, log_A = 0.1}, or "pymc" for the PyMC default S.
+
+[stellar.continuum.stellar_synthesis.single_population.initial_values]
+ebv_step     = 0.005            # E(B-V) step of the exhaustive p0 search
+p0_bootstrap = 0                # noise realizations averaged into p0 (0: a single fit)
+
+[stellar.continuum.stellar_synthesis.single_population.sampling]
+sampler       = "DEMetropolis"
+n_walkers     = 512
+draws         = 62
+tune          = 1000
+cores         = "auto"          # 1 for DEMetropolis(Z), 4 for the other samplers
+spread        = 0.10            # relative dispersion of the initial walkers around p0
+step_scale    = 0.10            # proposal scale S relative to |p0|
+band_draws    = 1000
+step_kwargs   = {}              # extra step arguments, e.g. {lamb = 0.5, tune = "scaling"}
+sample_kwargs = {}              # extra pm.sample arguments, e.g. {progressbar = false}
+
+[stellar.continuum.stellar_synthesis.double_population.initial_values]
+ebv_step     = 0.05
+p0_bootstrap = 0                # not available for two populations: only 0
+
+[stellar.continuum.stellar_synthesis.double_population.sampling]
+sampler       = "DEMetropolis"
+n_walkers     = 512
+draws         = 62
+tune          = 1000
+cores         = "auto"
+spread        = 0.10
+step_scale    = 0.10
+band_draws    = 1000
+step_kwargs   = {}
+sample_kwargs = {}
+
 
 [stellar.ssp.bpass]
 log_age_arr = [ 6.0,  6.1,  6.2,  6.3,  6.4,  6.5,  6.6,  6.7,  6.8,  6.9,  7.0 ,
@@ -85,6 +142,7 @@ log_age_arr = [ 6.0,  6.1,  6.2,  6.3,  6.4,  6.5,  6.6,  6.7,  6.8,  6.9,  7.0 
                 9.3,  9.4,  9.5,  9.6,  9.7,  9.8,  9.9, 10.0 , 10.1, 10.2, 10.3,
                 10.4, 10.5, 10.6, 10.7, 10.8, 10.9, 11.0 ]
 bounds = [[6, 8], [-5.0 , -1.39794001], [0.0, 3], [-20, 2]]
+
 
 [stellar.ssp.vms_bpass]
 bounds = [[5, 7.5], [-4.0 , -2.69897], [0.0, 3], [-20, 2]]
@@ -141,6 +199,7 @@ lm_params       = 'spec_params_lowmassp00.npy'
 lm_flux         = 'lcb97_p00_reform.npy'
 wr_suffix       = 'Z020'
 
+
 [stellar.ssp.pystarburst99.MW]
 folder          = 'Z014_pySB99_files'
 minimum_wr_mass = 25.0
@@ -154,6 +213,7 @@ ifa_params      = 'spec_params_ifa_line_p00.npy'
 lm_params       = 'spec_params_lowmassp00.npy'
 lm_flux         = 'lcb97_p00_reform.npy'
 wr_suffix       = 'Z020'
+
 
 [stellar.ssp.pystarburst99.LMC]
 folder          = 'Z006_pySB99_files'
@@ -169,6 +229,7 @@ lm_params       = 'spec_params_lowmassm04.npy'
 lm_flux         = 'lcb97_m04_reform.npy'
 wr_suffix       = 'Z008'
 
+
 [stellar.ssp.pystarburst99.SMC]
 folder          = 'Z002_pySB99_files'
 minimum_wr_mass = 84.0
@@ -182,6 +243,7 @@ ifa_params      = 'spec_params_ifa_line_m07_new.npy'
 lm_params       = 'spec_params_lowmassm07.npy'
 lm_flux         = 'lcb97_m07_reform.npy'
 wr_suffix       = 'Z004'
+
 
 [stellar.ssp.pystarburst99.IZw18]
 folder          = 'Z0004_pySB99_files'
@@ -197,6 +259,7 @@ lm_params       = 'spec_params_lowmassm13.npy'
 lm_flux         = 'lcb97_m13_reform.npy'
 wr_suffix       = 'Z001'
 
+
 [stellar.ssp.pystarburst99.XMP]
 folder          = 'Z00001_pySB99_files'
 minimum_wr_mass = 84.0
@@ -210,6 +273,7 @@ ifa_params      = 'spec_params_ifa_line_m13.npy'
 lm_params       = 'spec_params_lowmassm13.npy'
 lm_flux         = 'lcb97_m13_reform.npy'
 wr_suffix       = 'Z001'
+
 
 [stellar.ssp.pystarburst99.Z0]
 folder          = 'Z00_pySB99_files'

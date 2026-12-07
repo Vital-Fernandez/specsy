@@ -14,7 +14,7 @@ from specsy.io import SpecSyError, specsy_cfg
 from lime.plotting.plots import save_close_fig_swicth
 from itertools import chain
 from specsy.plotting.bokeh_functions import update_bokeh_figure
-from specsy.plotting.plots import theme
+from specsy.plotting.format import theme, plot_vars
 from lime import Spectrum
 
 try:
@@ -134,7 +134,7 @@ def plot_fitted_params(trace_data, true_values=None, output_address=None, backen
         trace_data = az.from_netcdf(trace_data)
 
     # Parameter labeller
-    my_labels = latex_labeller(specsy_cfg['latex_param_notation'], backend)
+    my_labels = latex_labeller(plot_vars['latex'], backend)
 
     # Everything except theo_flux
     summary_params = summary(trace_data, var_names=['~theo_flux'], filter_vars='like')
@@ -199,7 +199,7 @@ def plot_fitted_pairs(trace_data, var_names, true_values=None, output_address=No
         trace_data = az.from_netcdf(trace_data)
 
     # Parameter labeller
-    my_labels = latex_labeller(specsy_cfg['latex_param_notation'], backend)
+    my_labels = latex_labeller(plot_vars['latex'], backend)
 
     # True values reference dataset
     ref_values = ref_values_dataset(true_values, var_names) if true_values is not None else None
@@ -264,7 +264,7 @@ def plot_prior_posterior(trace_data, var_names=None, true_values=None, output_ad
         raise SpecSyError(f'The input trace does not contain a "prior" group for the prior-posterior comparison')
 
     # Parameter labeller
-    my_labels = latex_labeller(specsy_cfg['latex_param_notation'], backend)
+    my_labels = latex_labeller(plot_vars['latex'], backend)
 
     # Default to all parameters except the line fluxes
     if var_names is None:
@@ -327,7 +327,7 @@ def plot_traces(trace_data, var_names=None, true_values=None, output_address=Non
         var_names = [var for var in trace_data.posterior.data_vars if not var.startswith('theo_flux')]
 
     # Parameter labeller
-    my_labels = latex_labeller(specsy_cfg['latex_param_notation'], backend)
+    my_labels = latex_labeller(plot_vars['latex'], backend)
 
     # True values reference dataset
     ref_values = ref_values_dataset(true_values, var_names) if true_values is not None else None

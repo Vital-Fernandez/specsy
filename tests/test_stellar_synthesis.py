@@ -8,7 +8,7 @@ import logging
 
 # matplotlib.use('Agg')
 
-from specsy.models.ssp import Binary, StellarBinaries, to_dataframe
+from specsy.models.continua.ssp import Binary, StellarBinaries, to_dataframe
 from specsy.io import SpecSyError, specsy_cfg
 from matplotlib import pyplot as plt
 
@@ -470,11 +470,11 @@ def test_source_list_names():
 # --------------- Plotting tests
 
 def test_plots_smoke(sb, tmp_path):
-    sb.plot_age_metallicity(fname=tmp_path / 'grid.png')
-    sb.plot_spectra(fname=tmp_path / 'spec.png', metallicity=0.014, age_range=(7.0, 8.0))
+    sb.plot.metallicity_age_map(fname=tmp_path / 'grid.png')
+    sb.plot.spectra(fname=tmp_path / 'spec.png', metallicity=0.014, age_range=(7.0, 8.0))
     assert (tmp_path / 'grid.png').exists() and (tmp_path / 'spec.png').exists()
     with pytest.raises(SpecSyError, match='No loaded binaries'):
-        sb.plot_spectra(fname=tmp_path / 'none.png', age=12.0)
+        sb.plot.spectra(fname=tmp_path / 'none.png', age=12.0)
     return
 
 

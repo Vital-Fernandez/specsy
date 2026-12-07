@@ -4,8 +4,7 @@ import numpy as np
 import pyneb as pn
 
 from lime import label_decomposition
-from lime.io import check_file_dataframe
-from lime.tools import au
+from lime.tools import au, check_file_dataframe
 from uncertainties import unumpy, ufloat
 from specsy.tools import get_mixed_fluxes, linear_regression
 from specsy.io import SpecSyError
@@ -13,9 +12,9 @@ from specsy.io import SpecSyError
 _logger = logging.getLogger('SpecSy')
 
 
-# Tabulated R_V for each PyNeb law
+# Tabulated R_V for each law (PyNeb laws plus the SpecSy implementation of Gordon09)
 DEFAULT_RV = {'CCM89': 3.1, 'CCM89 Bal07': 3.1, 'CCM89 oD94': 3.1, 'S79 H83 CCM89': 3.1,
-              'SM79 Gal': 3.1, 'F99': 3.1, 'Cal00': 4.05, 'G03 LMC': 3.41}
+              'SM79 Gal': 3.1, 'F99': 3.1, 'Cal00': 4.05, 'G03 LMC': 3.41, 'Gordon09': 3.33}
 
 # These laws are only defined at their tabulated R_V; a different value can't be requested
 FIXED_RV_LAWS = {'SM79 Gal', 'G03 LMC'}
@@ -265,6 +264,30 @@ def reddening_correction(cHbeta, cHbeta_err, log, R_v=3.1, red_curve='G03 LMC', 
 
 
 
+def gordon09_alav(wave_angstrom, R_V):
+
+    """A(lambda)/A(V) from Gordon et al. 2009 (erratum-corrected), valid for 3.3 <= 1/lambda <= 11 /micron
+    (~909-3030 Angstrom). Wavelengths outside this range return NaN, so the caller can mask them."""
+
+    x = 1e4 / np.atleast_1d(np.asarray(wave_angstrom, dtype=float))  # inverse microns
+    alav = np.full(x.shape, np.nan)
+
+    valid = (x >= 3.3) & (x <= 11.0)
+    xv = x[valid]
+
+    a = 1.894 - 0.373*xv - 0.0101/((xv - 4.57)**2 + 0.0384)
+    b = -3.490 + 2.057*xv + 0.706/((xv - 4.59)**2 + 0.169)
+
+    # FUV terms (x >= 5.9), dx = 0 below it
+    dx = np.clip(xv - 5.9, 0, None)
+    a += -0.110*dx**2 - 0.0100*dx**3
+    b += 0.531*dx**2 + 0.0544*dx**3
+
+    alav[valid] = a + b / R_V
+
+    return alav.reshape(np.shape(wave_angstrom))
+
+
 def extinction_curve(x, ext_law='CCM89', r_v=None):
 
     """A_lambda / E(B-V) in magnitudes for a PyNeb extinction law (wavelength x in Angstrom).
@@ -289,10 +312,15 @@ def extinction_curve(x, ext_law='CCM89', r_v=None):
         r_v = DEFAULT_RV[ext_law]
 
     wave = np.asarray(x, dtype=np.float64)
-    klam = np.squeeze(pn.RedCorr(E_BV=1.0, R_V=r_v, law=ext_law).X(wave)).astype(float)
+    if ext_law == 'Gordon09':
+        klam = np.squeeze(r_v * gordon09_alav(wave, r_v)).astype(float)
+    else:
+        klam = np.squeeze(pn.RedCorr(E_BV=1.0, R_V=r_v, law=ext_law).X(wave)).astype(float)
 
-    if np.any(klam < 0) or not np.all(np.isfinite(klam)):
-        _logger.warning(f"Extinction curve for {ext_law} has negative or non-finite values; check the "
+    n_bad = np.sum(~np.isfinite(klam) | (klam < 0))
+    if n_bad > 0:
+        _logger.warning(f"Extinction curve for {ext_law} has {n_bad}/{klam.size} negative or non-finite values "
+                        f"(input range {np.nanmin(wave):.1f}-{np.nanmax(wave):.1f} Angstrom); check the "
                         f"wavelength coverage against the law's validity range.")
 
     return klam
@@ -352,6 +380,11 @@ def spectrum_reddening_correction(spec, law='CCM89', R_V=None, A_V=None, E_BV=No
         raise SpecSyError(f'Please provide one (and only one) of the extinction parameters "A_V", "E_BV" or "cHbeta" '
                           f'({n_inputs} were provided).')
 
+    # Hbeta is outside the Gordon09 validity range, so cHbeta can't be converted to E(B-V) with it
+    if (law == 'Gordon09') and (cHbeta is not None):
+        raise SpecSyError(f'The "Gordon09" law is only defined between ~909 and 3030 Angstrom, so "cHbeta" '
+                          f'(at {HBETA_WAVE} Angstrom) cannot be converted to E(B-V). Please provide "A_V" or "E_BV".')
+
     # Unpack the spectrum arrays (observed wavelength, flux and uncertainty without the normalization, pixel mask)
     wave, flux, err_flux, pixel_mask = spec.retrieve.spectrum(return_arrays=True)
 
@@ -373,7 +406,7 @@ def spectrum_reddening_correction(spec, law='CCM89', R_V=None, A_V=None, E_BV=No
     # Correction factor
     corr = np.power(10, 0.4 * E_BV * klam)
 
-    # Mask the pixels where the law is not defined
+    # Mask the pixels where the law is not defined # TODO this should be optional
     pixel_mask = pixel_mask | ~np.isfinite(corr)
 
     # New spectrum (keeps the input normalization, units and resolving power)
@@ -397,7 +430,7 @@ def spectrum_reddening_correction(spec, law='CCM89', R_V=None, A_V=None, E_BV=No
 
         # The output spectrum is drawn in the same frame as the input one
         wave_plot = spec_out.wave_rest if plot_kwargs.get('rest_frame', False) else spec_out.wave
-        spec.plot.spectrum(**plot_kwargs)
+        spec.plot.spectrum()
         spec.plot.ax.step(wave_plot, spec_out.flux, label='Reddening corrected', where='mid')
         spec.plot.ax.legend()
 

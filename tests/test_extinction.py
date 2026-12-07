@@ -92,7 +92,7 @@ class TestSpectrumReddening:
         assert np.allclose(wave_array / (1 + redshift), spec_out.wave_rest.data)
 
         # The measurements of the original spectrum are not carried over
-        assert len(spec_out.frame) == 0
+        assert spec_out.frame is None
         assert spec_out.cont is None
         assert spec_out.cont_std is None
 
@@ -345,7 +345,7 @@ class TestSpectrumReddening:
         assert len(plot_calls) == 1
         assert 'fname' not in plot_calls[0]
         assert plot_calls[0]['log_scale'] is False
-        assert plot_calls[0]['rest_frame'] is False
+        assert plot_calls[0].get('rest_frame') is None
 
         # The figure was saved and has the corrected spectrum on top of the input one
         assert fname.is_file()

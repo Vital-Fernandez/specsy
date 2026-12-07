@@ -1,0 +1,189 @@
+# Observation settings: distance [Mpc], add_nebular, ext_law, R_v, masks
+# pops.popN.params: log_age, metallicity (Z), ebv, mass [Msun]. Populations are taken in the order written
+# pops.popN.bounds: [log_age, log10(Z), ebv] limits for the fitting (not used to generate the mocks)
+
+[mock_observation_1]
+distance = 3.04    # Mpc
+pops.pop1.params.log_age = 7.32
+pops.pop1.params.metallicity = 0.005
+pops.pop1.params.ebv = 0.12
+pops.pop1.params.mass = 1.55e7    # Msun
+
+[mock_observation_2]
+distance = 5.04    # Mpc
+pops.pop1.params.log_age = 6.82
+pops.pop1.params.metallicity = 0.00076
+pops.pop1.params.ebv = 0.05
+pops.pop1.params.mass = 2.13e7    # Msun
+
+[mock_observation_3]
+distance = 5.04    # Mpc
+add_nebular = true
+
+pops.pop1.params.log_age = 6.82
+pops.pop1.params.metallicity = 0.00076
+pops.pop1.params.ebv = 0.05
+pops.pop1.params.mass = 2.13e7    # Msun
+
+[mock_observation_4]
+distance = 12.04    # Mpc
+add_nebular = true
+ext_law = "Cal00"
+R_v = 4.05
+
+pops.pop1.params.log_age = 6.12
+pops.pop1.params.metallicity = 0.00001
+pops.pop1.params.ebv = 0.001
+pops.pop1.params.mass = 1.13e8    # Msun
+pops.pop1.bounds = [[6.0, 7.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+
+[mock_observation_5]
+distance = 5.04    # Mpc
+add_nebular = true
+double_population = true
+
+pops.pop1.params.log_age = 6.25
+pops.pop1.params.metallicity = 0.00076
+pops.pop1.params.ebv = 0.015
+pops.pop1.params.mass = 2.13e6    # Msun
+pops.pop1.bounds = [[6.0, 7.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+
+pops.pop2.params.log_age = 7.35
+pops.pop2.params.metallicity = 0.001
+pops.pop2.params.ebv = 0.005
+pops.pop2.params.mass = 4.85e7    # Msun
+pops.pop2.bounds = [[7.0, 8.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+
+[mock_observation_6]
+distance = 5.04    # Mpc
+add_nebular = true
+double_population = true
+dust_screen_model = false
+
+pops.pop1.params.log_age = 6.25
+pops.pop1.params.metallicity = 0.00076
+pops.pop1.params.ebv = 0.015
+pops.pop1.params.mass = 2.13e6    # Msun
+pops.pop1.bounds = [[6.0, 7.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+pops.pop2.params.log_age = 7.35
+
+pops.pop2.params.metallicity = 0.001
+pops.pop2.params.ebv = 0.015
+pops.pop2.params.mass = 3.85e7    # Msun
+pops.pop2.bounds = [[7.0, 8.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+
+[mock_observation_7]
+distance = 3.04    # Mpc
+ext_law = "CCM89"
+R_v = 3.1
+
+pops.pop1.params.log_age = 7.32
+pops.pop1.params.metallicity = 0.005
+pops.pop1.params.ebv = 0.12
+pops.pop1.params.mass = 1.55e7    # Msun
+
+#[mock_observation_1]
+#log_age = 7.32
+#metallicity = 0.005
+#ebv = 0.12
+#distance = 3.04    # Mpc
+#mass = 1.55e7       # Msun
+#
+#[mock_observation_2]
+#log_age = 6.82
+#metallicity = 0.00076
+#ebv = 0.05
+#distance = 5.04         # Mpc
+#mass = 2.13e7           # Msun
+#
+#[mock_observation_3]
+#log_age = 6.82
+#metallicity = 0.00076
+#ebv = 0.05
+#distance = 5.04         # Mpc
+#mass = 2.13e7           # Msun
+#add_nebular=true
+#
+#[mock_observation_4]
+#log_age = 6.12
+#metallicity = 0.00001
+#ebv = 0.001
+#distance = 12.04        # Mpc
+#mass = 1.13e8           # Msun
+#add_nebular=true
+#
+#[mock_observation_5]
+#add_nebular = true
+#double_population = true
+#distance = 5.04
+#
+#[mock_observation_5.pop1]
+#log_age = 6.25
+#metallicity = 0.00076
+#ebv = 0.015
+#mass = 2.13e6                   # Msun
+#
+#[mock_observation_5.pop2]
+#log_age = 7.35
+#metallicity = 0.001
+#ebv = 0.005
+#mass = 4.85e7                   # Msun
+#
+#[mock_observation_5.prior_bounds]
+#pop1 = [[6.0, 7.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+#pop2 = [[7.0, 8.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+#
+#
+#[mock_observation_6]
+#add_nebular = true
+#double_population = true
+#distance = 5.04
+#dust_screen_model = false
+#
+#[mock_observation_6.pop1]
+#log_age = 6.25
+#metallicity = 0.00076
+#ebv = 0.015
+#mass = 2.13e6                   # Msun
+#
+#[mock_observation_6.pop2]
+#log_age = 7.35
+#metallicity = 0.001
+#ebv = 0.015
+#mass = 3.85e7                   # Msun
+#
+#[mock_observation_6.prior_bounds]
+#pop1 = [[6.0, 7.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+#pop2 = [[7.0, 8.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]
+#
+#[mock_observation_7]
+#log_age = 7.32
+#metallicity = 0.005
+#ebv = 0.12
+#distance = 3.04    # Mpc
+#mass = 1.55e7       # Msun
+#ext_law = "Cal00"
+#R_v = 4.05
+#
+#
+#Old:
+#
+#[mock_observation_4]
+#log_age = 6.12
+#metallicity = 0.00001
+#ebv = 0.001
+#distance = 12.04        # Mpc
+#mass = 1.13e8           # Msun
+#add_nebular=true
+#
+#new:
+#[mock_observation_4]
+#distance = 12.04        # Mpc
+#add_nebular=true
+#ext_law = "Cal00"
+#R_v = 4.05
+#pop1.params.log_age = 6.12
+#pop1.params.metallicity = 0.00001
+#pop1.params.ebv = 0.001
+#pop1.params.mass = 1.13e8           # Msun
+#pop1.bounds = [[6.0, 7.0], [-5.0, -2.3010299956639813], [0.0, 0.5]]

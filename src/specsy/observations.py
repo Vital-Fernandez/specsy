@@ -3,7 +3,8 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional, Union
 from pandas import DataFrame
 from lime import Line
-from lime.io import check_fit_conf, check_file_dataframe
+from lime.io import check_fit_conf
+from lime.tools import check_file_dataframe
 from specsy.io import SpecSyError
 from specsy.inference import ModelManager
 

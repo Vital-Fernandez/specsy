@@ -1,0 +1,48 @@
+# Same for all: spread_step = true, cores = 1 (the default for DEMetropolis), band_draws = 1000, rng_seed = 1234
+# Evaluations = n_walkers x (draws + tune)
+
+[W512_x2] # 128 000 evaluations
+sampler     = "DEMetropolis"
+n_walkers   = 512
+draws       = 62
+tune        = 188
+spread      = 0.10
+step_scale  = 0.10
+cores       = 1
+band_draws  = 1000
+rng_seed    = 1234
+
+[W512_x2_extra] # 128 000 evaluations
+sampler     = "DEMetropolis"
+n_walkers   = 512
+draws       = 62
+tune        = 1000
+spread      = 0.10
+step_scale  = 0.10
+cores       = 1
+band_draws  = 1000
+rng_seed    = 1234
+
+[Z8_single] # 8 × 12 000 = 96 000 evaluations
+sampler     = "DEMetropolisZ"
+n_walkers   = 8
+draws       = 8000
+tune        = 4000
+spread      = 0.05  # fraction of the prior width (after the sample_truncnorm fix)
+step_scale  = 0.05
+cores       = 8
+band_draws  = 1000
+rng_seed    = 1234
+step_kwargs = { tune = "lambda", tune_interval = 200, tune_drop_fraction = 0.9 }
+
+[Z8_double] # 8 × 16 000 = 128 000 evaluations
+sampler     = "DEMetropolisZ"
+n_walkers   = 8
+draws       = 10000
+tune        = 6000
+spread      = 0.05
+step_scale  = 0.05
+cores       = 8
+band_draws  = 1000
+rng_seed    = 1234
+step_kwargs = { tune = "lambda", tune_interval = 200, tune_drop_fraction = 0.9 }

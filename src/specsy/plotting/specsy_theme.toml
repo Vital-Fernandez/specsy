@@ -135,12 +135,14 @@ inspection_negative = '#ff796c' # 'xkcd:salmon'
 fade_fg = "#FFE5B4"
 regression = "#FFDB58" # Mustard
 
-fitted_SSP = '#F19D6B'
-predictive_band = '#FACCFA'
+fitted_SSP = 'tab:orange'
+predictive_band = 'tab:orange'
 masked_region = '#D3D3D3'
 true_value = '#FF0000'
-initial_value = '#011959'
-sample_value = '#226061'
+initial_value = 'tab:green'
+sample_value = 'tab:blue'
+pop1 = 'tab:blue'#"#1f3b7a"
+pop2 = "#800020"
 
 #  Dark blue   Pink       Ocre        Teal      orange    Darkgreen2
 #['#011959', '#FACCFA', '#828231', '#226061', '#F19D6B', '#4D734D']
@@ -175,7 +177,8 @@ masked_region = '#D3D3D3'
 true_value = '#FF0000'
 initial_value = '#011959'
 sample_value = '#226061'
-
+pop1 = "#1f3b7a"
+pop2 = "#800020"
 
 [display_variables.bokeh]
 BOKEH_TOOLS = "pan,wheel_zoom,box_zoom,reset,save"

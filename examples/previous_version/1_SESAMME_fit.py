@@ -195,7 +195,7 @@ def stats_line(fname, prefix='- Fit values'):
             f'E(B-V) = {fmt(2)}, log(A) = {fmt(3)}')
 
 
-bpass_pname = Path('/home/vital/PycharmProjects/specsy/examples/stellar_synthesis/SESAMME_BAPSS-AP_v3.fits')
+bpass_pname = Path('/examples/previous_version/SESAMME_BAPSS-AP_v3.fits')
 bpass_grid = StellarBinaries.from_fits(bpass_pname)
 bpass_bounds = np.array([(6, 7.5), np.log10([0.00001, 0.04]), (0.0, 3), (-20, 2)])
 # bpass_grid.plot_age_metallicity()
@@ -205,7 +205,7 @@ ion_table = load_ionization_table(ion_pname)
 
 results_folder = Path('/home/vital/Astrodata/SpecSy_tests/SSP_sampling')
 
-synth_file = './synth_sample.toml'
+synth_file = '../stellar_synthesis/synth_sample.toml'
 synth_spec = f'mock_observation_1'
 synth_dict = lime.load_cfg(synth_file)[synth_spec]
 print(f'- True values: log(age) = {synth_dict["log_age"]:0.3f}, Z = {synth_dict["metallicity"]:0.5f},'

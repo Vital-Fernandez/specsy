@@ -1,27 +1,41 @@
 from logging import getLogger
 from pathlib import Path
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
+from functools import cached_property
 
 import re
 import numpy as np
 import pandas as pd
-import xarray as xr
 
 from astropy.io import fits
 from astropy.table import Table
+from matplotlib import pyplot as plt
 
-from functools import cached_property
 from lime import save_frame, load_frame
 from lime.tools import au
 from lime.workflow import spectrum_resampling
+
 from specsy.io import specsy_cfg, SpecSyError
-from specsy.models import tools_pySB99 as pySB99
-from specsy.plotting.plots import StellarBinariesPlots
-from specsy.variables import Q_LIMITS_LAMBDA, HC_CGS, MIRI_ION_LINES, HC_EV_ANGSTROM, _VMS_BPASS_DEFAULTS, VMS_BPASS_CFG, VMS_ZERO_AGE_MYR, _VMS_PATTERN, _SING_PATTERN
+from specsy.models.continua.continua_tools import log_ionizing_photons
+from specsy.models.continua import tools_pySB99 as pySB99
+from specsy.plotting.pSSP import StellarBinariesPlots
+from specsy.variables import Q_LIMITS_LAMBDA, VMS_BPASS_CFG, VMS_ZERO_AGE_MYR, _VMS_PATTERN, _SING_PATTERN
 
 
 # Logger
 _logger = getLogger('SpecSy')
+
+
+_BPASS_V23_PATTERN = re.compile(r'spectra-bin-(imf[\w]+)\.([\w]+)\.(z[\w]+)\.(a[+-]\d+)$')
+_BPASS_V21_PATTERN = re.compile(r'spectra(-bin)?\.(z[\w]+)$')
+
+_NOT_LOADED_MSG = 'Please create the object with StellarBinaries.from_source(..., load_spectra=True).'
+
+# Library -> BPASS ionizing file prefix (ionizing.zXXX.dat for single stars, ionizing-bin.zXXX.dat for binaries)
+BPASS_Q_FILE_PREFIX = {'v21_sin': 'ionizing', 'v21_bin': 'ionizing-bin',
+                       'BPASS_sing': 'ionizing', 'BPASS_bin': 'ionizing-bin'}
+
+
 
 @dataclass
 class PySB99Config:
@@ -434,17 +448,51 @@ def _parse_pysb99_folder(folder_list, load_spectrum, sun_luminosity=3.83e33):
     return binary_list
 
 
-def bpass_file_manager(fname, load_spectrum, metal_map=specsy_cfg['stellar']['ssp']['bpass']['z_keys']):
 
-    """Parse: spectra-bin-imf135_300.LIBRARY.zXXX.aYYY.dat"""
-    name = fname.stem
-    pattern = r'spectra-bin-(imf[\w]+)\.([\w]+)\.(z[\w]+)\.(a[+-]\d+)'
-    m = re.match(pattern, name)
+def _parse_bpass_imf(imf_str):
+    """imf135_300 -> (1.35, 300.0); (None, None) if the string does not follow that notation."""
+    imf_match = re.match(r'imf(\d+)_(\d+)', imf_str) if imf_str is not None else None
+    if imf_match is None:
+        return None, None
+    return float(imf_match.group(1)) / 100, float(imf_match.group(2))
 
-    if not m:
+
+def bpass_file_manager(fname, load_spectrum, metal_map=specsy_cfg['stellar']['ssp']['bpass']['z_keys'], imf=None):
+
+    """
+    Parse the BPASS spectra file names (plain .dat or compressed .dat.gz):
+      - v2.3: spectra-bin-imf135_300.LIBRARY.zXXX.aYYY.dat
+      - v2.1: spectra.zXXX.dat (single stars) and spectra-bin.zXXX.dat (binaries). These names have no IMF, which
+        is the ``imf`` argument (e.g. 'imf135_100') or, if None, it is read from the closest parent folder with the
+        "imfXXX_YYY" notation (e.g. BPASSv2.1_imf135_100). Their library is 'v21_sin' or 'v21_bin', and their
+        alpha enhancement 0.
+    """
+
+    fname = Path(fname)
+    name = fname.name
+    for suffix in ('.gz', '.dat'):
+        name = name.removesuffix(suffix)
+
+    m_v23, m_v21 = _BPASS_V23_PATTERN.match(name), _BPASS_V21_PATTERN.match(name)
+
+    if m_v23 is not None:
+        imf_str, library, z_str, a_str = m_v23.groups()
+        alpha = int(a_str.replace('a', '')) / 100
+
+    elif m_v21 is not None:
+        bin_str, z_str = m_v21.groups()
+        library = 'v21_bin' if bin_str else 'v21_sin'
+        alpha = 0.0
+        imf_str = imf
+        if imf_str is None:
+            imf_matches = [re.search(r'imf\w+?_\d+', p.name) for p in fname.resolve().parents]
+            imf_str = next((m.group(0) for m in imf_matches if m is not None), None)
+        if imf_str is None:
+            _logger.warning(f'No "imfXXX_YYY" parent folder for {fname}: the IMF of this BPASS v2.1 file is unknown. '
+                            f'Please provide it with the "imf" argument (e.g. imf="imf135_100").')
+
+    else:
         raise ValueError(f"Unrecognised filename format for BPASS files: {fname}")
-
-    imf_str, library, z_str, a_str = m.groups()
 
     # Solar metallicity
     if z_str in metal_map:
@@ -452,18 +500,8 @@ def bpass_file_manager(fname, load_spectrum, metal_map=specsy_cfg['stellar']['ss
     else:
         metallicity = metal_map[z_str[:1].upper() + z_str[1:]]
 
-    # Alpha enhancement
-    alpha = int(a_str.replace('a', '')) / 100
-
     # Parse IMF string: imf135_300 -> low_imf_exp=1.35, high_imf_mass=300.0
-    imf_pattern = r'imf(\d+)_(\d+)'
-    imf_match = re.match(imf_pattern, imf_str)
-    if imf_match:
-        low_imf_exp = float(imf_match.group(1)) / 100
-        high_imf_mass = float(imf_match.group(2))
-    else:
-        low_imf_exp = None
-        high_imf_mass = None
+    low_imf_exp, high_imf_mass = _parse_bpass_imf(imf_str)
 
     params = dict(library=library, metallicity=metallicity, alpha=alpha, imf=imf_str,
                   low_imf_exp=low_imf_exp, high_imf_exp=None,
@@ -565,17 +603,17 @@ def vms_bpass_file_manager(fname, load_spectrum, met_map=None, sed_type='stellar
     return params, log_age, zero_age, wave_arr, flux_arr
 
 
-def parse_binaries(source, file_list, load_spectrum=True, sed_type='stellar_and_nebular'):
+def parse_binaries(source, file_list, load_spectrum=True, sed_type='stellar_and_nebular', imf=None):
 
     match source:
-        case 'BPASS':
+        case 'bpass':
 
-            BPASS_LOG_AGES = specsy_cfg['stellar']['ssp']['BPASS']['log_age_arr']
+            BPASS_LOG_AGES = specsy_cfg['stellar']['ssp']['bpass']['log_age_arr']
 
             binary_list = []
             for fname in file_list:
 
-                bin_params, wave_arr, flux_matrix = bpass_file_manager(fname, load_spectrum)
+                bin_params, wave_arr, flux_matrix = bpass_file_manager(fname, load_spectrum, imf=imf)
 
                 bin_age_list = [None] * len(BPASS_LOG_AGES)
                 for i, age in enumerate(BPASS_LOG_AGES):
@@ -628,6 +666,41 @@ def parse_binaries(source, file_list, load_spectrum=True, sed_type='stellar_and_
         case _:
             raise SpecSyError(f'Input binary source "{source}" is not supported')
 
+def to_dataframe(binary_list, columns=None):
+
+    """
+    Table with one row per binary and one column per property. By default, the columns are the
+    specsy_cfg['stellar']['ssp_params'] entries.
+    """
+
+    columns = specsy_cfg['stellar']['ssp_params'] if columns is None else list(columns)
+
+    return pd.DataFrame([{col: getattr(b, col) for col in columns} for b in binary_list], columns=columns)
+
+
+def _to_python_scalar(value):
+    """Frame cell to Binary field: NaN -> None and numpy scalars -> python scalars."""
+    if pd.isna(value):
+        return None
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def read_bpass_q_file(q_folder, prefix, z_key):
+
+    """
+    log(age/yr) and log Q(H I) [s^-1] columns of a BPASS ionizing file (first and second columns), looking for the
+    plain .dat file first and then the compressed .dat.gz one.
+    """
+
+    for suffix in ('.dat', '.dat.gz'):
+        path = Path(q_folder) / f'{prefix}.{z_key}{suffix}'
+        if path.exists():
+            data_arr = np.loadtxt(path)
+            return data_arr[:, 0], data_arr[:, 1]
+
+    raise SpecSyError(f'BPASS ionizing file "{prefix}.{z_key}.dat(.gz)" not found in {q_folder}')
+
+
 
 @dataclass
 class Binary:
@@ -653,220 +726,6 @@ class Binary:
         self.flux = None
         self.wavelength = None
 
-
-def to_dataframe(binary_list, columns=None):
-
-    """
-    Table with one row per binary and one column per property. By default, the columns are the
-    specsy_cfg['stellar']['ssp_params'] entries.
-    """
-
-    columns = specsy_cfg['stellar']['ssp_params'] if columns is None else list(columns)
-
-    return pd.DataFrame([{col: getattr(b, col) for col in columns} for b in binary_list], columns=columns)
-
-
-def _to_python_scalar(value):
-    """Frame cell to Binary field: NaN -> None and numpy scalars -> python scalars."""
-    if pd.isna(value):
-        return None
-    return value.item() if isinstance(value, np.generic) else value
-
-
-_NOT_LOADED_MSG = 'Please create the object with StellarBinaries.from_source(..., load_spectra=True).'
-
-
-def log_ionizing_photons(wave_arr, flux_arr, units_wave, units_flux, lambda_limit=Q_LIMITS_LAMBDA['HI']):
-
-    """
-    Logarithm of the photon rate blueward of a wavelength limit.
-
-    Computes the number of photons per second emitted below `lambda_limit` by a spectrum given as a luminosity
-    per unit wavelength:
-
-    .. math::  Q = \\int_0^{\\lambda_{lim}} L_\\lambda \\, \\frac{\\lambda}{hc} \\, d\\lambda
-
-    The integral is evaluated with the trapezoidal rule and stops exactly at `lambda_limit`, using the flux
-    linearly interpolated at that wavelength. The units are not converted: the spectrum must be in Angstroms and
-    solar luminosities per Angstrom (the BPASS convention).
-
-    Parameters
-    ----------
-    wave_arr : array_like
-        Wavelength array in ascending order, in Angstroms.
-    flux_arr : array_like
-        Luminosity per unit wavelength in Lsun / Angstrom. It must have the same length as `wave_arr`.
-    units_wave : str or astropy.units.Unit
-        Units of `wave_arr`. It must be Angstrom.
-    units_flux : str or astropy.units.Unit
-        Units of `flux_arr`. It must be Lsun / Angstrom.
-    lambda_limit : float, optional
-        Wavelength limit in Angstroms. The default is the hydrogen ionization edge (911.753 Å).
-
-    Returns
-    -------
-    float
-        log10 of the photon rate Q in s^-1, or -inf if the spectrum has no flux below `lambda_limit`.
-
-    Raises
-    ------
-    SpecSyError
-        If a unit is not a valid astropy unit or is not Angstrom (wavelength) or Lsun / Angstrom (flux), or if
-        `wave_arr` starts redward of `lambda_limit`.
-
-    Notes
-    -----
-    The flux below the first wavelength of the grid is taken as zero, so the result is a lower limit if the
-    spectrum does not reach the ionizing regime of interest. NaN values in `flux_arr` give -inf.
-
-    Examples
-    --------
-    >>> log_q = log_ionizing_photons(wave, flux, 'Angstrom', 'Lsun / Angstrom')
-    >>> log_q_he = log_ionizing_photons(wave, flux, 'Angstrom', 'Lsun / Angstrom', lambda_limit=Q_LIMITS_LAMBDA['HeII'])
-    """
-
-    # The units are not converted: they must be Å and Lsun/Å
-    for name, unit, expected in (('units_wave', units_wave, au.AA), ('units_flux', units_flux, au.Lsun / au.AA)):
-        try:
-            unit = au.Unit(unit)
-        except (ValueError, TypeError) as e:
-            raise SpecSyError(f'The {name} "{unit}" is not a valid astropy unit: {e}')
-        if unit != expected:
-            raise SpecSyError(f'The {name} "{unit}" is not "{expected}". The units are not converted: '
-                              f'please provide the spectrum in {expected}.')
-
-    if wave_arr[0] >= lambda_limit:
-        raise SpecSyError(f'The spectrum starts at {wave_arr[0]:.1f} Å, redward of the {lambda_limit:.1f} Å edge. '
-                          f'Please compute Q before cropping the wavelength range.')
-
-    # Integrate up to the edge exactly
-    mask = wave_arr < lambda_limit
-    wave_int = np.append(wave_arr[mask], lambda_limit)
-    flux_int = np.append(flux_arr[mask], np.interp(lambda_limit, wave_arr, flux_arr))
-
-    # Number of ionization photons: Lsun -> erg/s, and 1e-8 takes the lambda in hc/lambda from Å to cm
-    q_ion = np.trapezoid(flux_int * wave_int, wave_int) * au.Lsun.to(au.erg / au.s) * au.AA.to(au.cm) / HC_CGS
-
-    return np.log10(q_ion) if q_ion > 0 else -np.inf
-
-
-@dataclass(eq=False)
-class SSPGrid:
-
-    """
-    Everything needed to evaluate the nearest-node SSP model: observation, extinction transmission, the (visited or
-    full) grid fluxes with their (log age, log10 Z) node coordinates, the full age/Z axes and the prior bounds.
-
-    It is built by SSP_sampler.prepare_inputs (full grid), reduced to the posterior-visited nodes with `subset` for
-    storage, and rebuilt from a saved trace with `from_idata`. The same lookup/model code is therefore used while
-    sampling and when post-processing.
-
-    Fields
-    ------
-    grid_flux : (n_node, n_pixel) total model flux per node (stellar + nebular if the latter was fitted), Lsun/A.
-    grid_neb  : (n_node, n_pixel) nebular part of grid_flux, or None if it was not fitted.
-    age_node, z_node : (n_node,) log(age) and log10(Z) of each row of grid_flux.
-    age_log, z_log   : full ascending axes (unique node values); node_idx[i_z, i_age] gives the row (-1 = missing).
-    bounds : (4, 2) prior limits in PARAM_NAMES order.
-
-    Dict-style access (grid['wave']) is kept so code written for the former dict returned by ssp_inputs still works.
-    """
-
-    wave: np.ndarray
-    lum: np.ndarray
-    lum_err: np.ndarray
-    mask: np.ndarray
-    red_corr: np.ndarray
-    grid_flux: np.ndarray
-    age_node: np.ndarray
-    z_node: np.ndarray
-    age_log: np.ndarray
-    z_log: np.ndarray
-    bounds: np.ndarray
-    grid_neb: np.ndarray = None
-    red_law: str = 'CCM'
-    r_v: float = 3.1
-    node_idx: np.ndarray = field(init=False, repr=False)
-
-    def __post_init__(self):
-
-        for name in ('wave', 'lum', 'lum_err', 'red_corr', 'grid_flux', 'age_node', 'z_node', 'age_log', 'z_log',
-                     'bounds'):
-            setattr(self, name, np.asarray(getattr(self, name), dtype=float))
-        self.mask = np.asarray(self.mask, dtype=bool)
-        if self.grid_neb is not None:
-            self.grid_neb = np.asarray(self.grid_neb, dtype=float)
-
-        # Flux row of each (Z, age) cell, -1 for combinations missing in the grid (nodes are taken from the axes,
-        # so the matches are exact)
-        i_z = np.searchsorted(self.z_log, self.z_node)
-        i_age = np.searchsorted(self.age_log, self.age_node)
-        self.node_idx = np.full((self.z_log.size, self.age_log.size), -1, dtype=int)
-        self.node_idx[i_z, i_age] = np.arange(self.age_node.size)
-
-        return
-
-    def __getitem__(self, key):
-        return getattr(self, key)
-
-    @property
-    def add_nebular(self):
-        return self.grid_neb is not None
-
-    def rows(self, log_age, log_met):
-        """Flux row of the grid node nearest to each (log_age, log_met), -1 if the combination is missing."""
-        return self.node_idx[self._nearest(self.z_log, log_met), self._nearest(self.age_log, log_age)]
-
-    def model(self, theta):
-        """Rescaled, reddened model of the node nearest to theta (None if the node is missing from the grid)."""
-        log_age, log_met, ebv, log_amp = theta
-        row = int(self.rows(log_age, log_met)[0])
-        return None if row < 0 else np.power(10.0, log_amp) * self.grid_flux[row] * np.power(self.red_corr, ebv)
-
-    def components(self, theta):
-        """Stellar and nebular parts of the rescaled, reddened model (nebular is None if it was not fitted)."""
-        log_age, log_met, ebv, log_amp = theta
-        row = int(self.rows(log_age, log_met)[0])
-        if row < 0:
-            return None, None
-
-        scale = np.power(10.0, log_amp) * np.power(self.red_corr, ebv)
-        total = scale * self.grid_flux[row]
-        if self.grid_neb is None:
-            return total, None
-
-        neb = scale * self.grid_neb[row]
-        return total - neb, neb
-
-    def subset(self, rows):
-        """Copy keeping only the given flux rows (e.g. the nodes visited by the posterior); axes are unchanged."""
-        return replace(self, grid_flux=self.grid_flux[rows], age_node=self.age_node[rows], z_node=self.z_node[rows],
-                       grid_neb=None if self.grid_neb is None else self.grid_neb[rows])
-
-    @classmethod
-    def from_idata(cls, idata):
-        """Rebuilds the grid from the constant_data group of a trace."""
-        cd = idata.inputs
-        return cls(wave=cd['wave'].values, lum=cd['lum'].values, lum_err=cd['lum_err'].values,
-                   mask=cd['mask'].values, red_corr=cd['red_corr'].values, grid_flux=cd['grid_flux'].values,
-                   age_node=cd['age_node'].values, z_node=cd['z_node'].values,
-                   age_log=cd['age_axis'].values, z_log=cd['z_axis'].values, bounds=cd['bounds'].values,
-                   grid_neb=cd['grid_neb'].values if 'grid_neb' in cd else None,
-                   red_law=cd.attrs['red_law'], r_v=cd.attrs['r_v'])
-
-    # inside SSPGrid
-    @staticmethod
-    def _nearest(axis, x):
-        """Vectorized nearest-node lookup: index of the axis value nearest to each x (ties go to the upper node)."""
-        x = np.atleast_1d(np.asarray(x, dtype=float))
-        if axis.size == 1:
-            return np.zeros(x.size, dtype=int)
-        i = np.clip(np.searchsorted(axis, x, side='left'), 1, axis.size - 1)
-        return i - ((x - axis[i - 1]) < (axis[i] - x)).astype(int)
-
-    def rows(self, log_age, log_met):
-        """Flux row of the grid node nearest to each (log_age, log_met), -1 if the combination is missing."""
-        return self.node_idx[self._nearest(self.z_log, log_met), self._nearest(self.age_log, log_age)]
 
 
 class StellarBinaries:
@@ -930,7 +789,7 @@ class StellarBinaries:
 
     @classmethod
     def from_source(cls, source_name, source_folder, root_folder=None, load_spectra=False, ext=None, file_list=None,
-                    sed_type='stellar_and_nebular'):
+                    sed_type='stellar_and_nebular', imf=None):
 
         if source_name not in specsy_cfg['stellar']['source_list']:
             msg = f'Stellar binaries source is not recognized. Supported: {specsy_cfg["stellar"]["source_list"]}'
@@ -973,7 +832,7 @@ class StellarBinaries:
             if len(list_fname) == 0:
                 raise SpecSyError(f'No files found in {source_folder} with extension {ext}')
 
-        binary_list = parse_binaries(source_name, list_fname, load_spectra, sed_type)
+        binary_list = parse_binaries(source_name, list_fname, load_spectra, sed_type, imf=imf)
         return cls(binary_list)
 
     @classmethod
@@ -1220,8 +1079,6 @@ class StellarBinaries:
         return StellarBinariesPlots(self)
 
 
-
-
     def get_binaries(self, **params):
 
         """
@@ -1360,15 +1217,17 @@ class StellarBinaries:
 
 
     def to_ionization_table(self, fname, edge='HI', ext_map=None, log_q_floor=0.0,
-                            libraries=None, met_limits=None, age_limits=None, idcs_ssp=None):
+                            libraries=None, met_limits=None, age_limits=None, idcs_ssp=None, q_folder=None):
 
         """
         SESAMME ionization table: one row per metallicity (named as the to_fits extensions) and one column per
         age (named as the to_fits columns) with log10 Q. The rows of different libraries (e.g. VMS below 2.5 Myr
-        and BPASS above) are merged per metallicity. Returns the metallicity x age grid as a DataFrame.
+        and BPASS above) are merged per metallicity. With `q_folder`, every row takes log Q(H I) from the BPASS
+        ionizing files in that folder, with no integrated rows (see ionizing_photons). Returns the metallicity x age
+        grid as a DataFrame.
         """
 
-        log_q = self.ionizing_photons(edge, libraries, met_limits, age_limits, idcs_ssp)
+        log_q = self.ionizing_photons(edge, libraries, met_limits, age_limits, idcs_ssp, q_folder=q_folder)
         selection = self.frame.loc[log_q.index, ['metallicity', 'age', 'library']].assign(log_q=log_q)
 
         # One spectrum per grid node
@@ -1392,7 +1251,12 @@ class StellarBinaries:
                               f'every metallicity: please adjust the selection.')
 
         if ext_map is None:
-            ext_map = (_vms_bpass_ext_map() if self.source == 'vms_bpass' else {met: _metallicity_to_key(met) for met in grid.index})
+            if self.source == 'vms_bpass':
+                ext_map = _vms_bpass_ext_map()
+            elif self.source == 'bpass':
+                ext_map = {met: key for key, met in specsy_cfg['stellar']['ssp']['bpass']['z_keys'].items()}
+            else:
+                ext_map = {met: _metallicity_to_key(met) for met in grid.index}
 
         table = Table([[ext_map[met] for met in grid.index]] + [grid[age].to_numpy() for age in grid.columns],
                       names=['Z'] + [str(float(age)) for age in grid.columns])
@@ -1410,31 +1274,73 @@ class StellarBinaries:
         return
 
 
-    def ionizing_photons(self, edge='HI', libraries=None, met_limits=None, age_limits=None, idcs_ssp=None):
+    def ionizing_photons(self, edge='HI', libraries=None, met_limits=None, age_limits=None, idcs_ssp=None,
+                         q_folder=None):
 
         """
         log10 Q (photons s^-1) blueward of `edge` ('HI', 'HeI', 'HeII' or a wavelength in Å) for the selected
         spectra, as a Series with the frame index. The selection arguments behave as in to_stellar_binaries.
         Use the stellar spectra on their full wavelength range (before any crop).
+
+        With `q_folder`, every selected row takes log Q(H I) from the BPASS ionizing files in that folder
+        (ionizing.zXXX.dat or ionizing-bin.zXXX.dat, plain or .gz) instead of integrating its spectrum: the two
+        methods are never mixed. A selected library without files (not in BPASS_Q_FILE_PREFIX), a missing file or an
+        age missing from a file raise an error. Only valid for edge='HI'.
         """
 
         edge_wave = Q_LIMITS_LAMBDA[edge] if isinstance(edge, str) else float(edge)
         idcs = self._selection_index(idcs_ssp, libraries, met_limits, age_limits)
 
-        n_missing = int((~self._loaded_mask()[idcs.to_numpy()]).sum())
+        # Rows taken from the BPASS ionizing files
+        file_mask = np.zeros(len(idcs), dtype=bool)
+        if q_folder is not None:
+            if edge != 'HI':
+                raise SpecSyError(f'The BPASS ionizing files only give Q(H I): "q_folder" cannot be used with '
+                                  f'edge={edge}.')
+            file_mask = self.frame.loc[idcs, 'library'].isin(BPASS_Q_FILE_PREFIX).to_numpy()
+            if not file_mask.all():
+                no_file_libs = sorted(self.frame.loc[idcs[~file_mask], 'library'].unique(), key=str)
+                raise SpecSyError(f'The libraries {no_file_libs} have no BPASS ionizing files '
+                                  f'({list(BPASS_Q_FILE_PREFIX)}). With "q_folder" every selected row must take '
+                                  f'Q(H I) from the files: please exclude them with the "libraries" argument, or '
+                                  f'remove "q_folder" to integrate all the spectra.')
+
+        idcs_file, idcs_spec = idcs[file_mask], idcs[~file_mask]
+
+        n_missing = int((~self._loaded_mask()[idcs_spec.to_numpy()]).sum())
         if n_missing > 0:
-            raise SpecSyError(f'{n_missing} of the {len(idcs)} selected spectra are not loaded. {_NOT_LOADED_MSG}')
+            raise SpecSyError(f'{n_missing} of the {len(idcs_spec)} selected spectra are not loaded. {_NOT_LOADED_MSG}')
 
         # The nebular files do not carry the bare stellar ionizing output
-        neb_libs = [lib for lib in self.frame.loc[idcs, 'library'].unique() if str(lib).endswith('_neb')]
+        neb_libs = [lib for lib in self.frame.loc[idcs_spec, 'library'].unique() if str(lib).endswith('_neb')]
         if neb_libs:
             _logger.warning(f'The selection includes the nebular libraries {neb_libs}. Their flux below '
                             f'{edge_wave:.1f} Å may not be the stellar ionizing output.')
 
-        log_q = [log_ionizing_photons(*self._spectrum(idx), self.units_wave, self.units_flux, lambda_limit=edge_wave)
-                 for idx in idcs]
+        log_q = pd.Series(np.nan, index=idcs, name=f'logQ_{edge}')
+        for idx in idcs_spec:
+            log_q.at[idx] = log_ionizing_photons(*self._spectrum(idx), self.units_wave, self.units_flux,
+                                                 lambda_limit=edge_wave)
 
-        return Series(log_q, index=idcs, name=f'logQ_{edge}')
+        # BPASS file values at the row ages (each file read once)
+        if len(idcs_file) > 0:
+            z_key_map = {met: key.lower() for key, met in specsy_cfg['stellar']['ssp']['bpass']['z_keys'].items()}
+            file_rows = self.frame.loc[idcs_file, ['library', 'metallicity', 'age']]
+            for (library, met), group in file_rows.groupby(['library', 'metallicity']):
+                if met not in z_key_map:
+                    raise SpecSyError(f'The metallicity {met} has no BPASS key to find its ionizing file.')
+                file_ages, file_q = read_bpass_q_file(q_folder, BPASS_Q_FILE_PREFIX[library], z_key_map[met])
+                i_age = np.abs(file_ages[None, :] - group['age'].to_numpy()[:, None]).argmin(axis=1)
+                off_grid = ~np.isclose(file_ages[i_age], group['age'].to_numpy(), atol=1e-4)
+                if off_grid.any():
+                    raise SpecSyError(f'The ages {group["age"].to_numpy()[off_grid].tolist()} of library={library}, '
+                                      f'metallicity={met} are not in its BPASS ionizing file.')
+                log_q.loc[group.index] = file_q[i_age]
+
+            _logger.info(f'log Q(H I) of the {len(idcs_file)} selected rows read from the BPASS ionizing files '
+                         f'in {q_folder}.')
+
+        return log_q
 
 
     def _single_spectrum(self, idcs, age, metallicity):
@@ -1466,8 +1372,8 @@ class StellarBinaries:
         self.units_flux = au.Unit('LLAM')
 
         # Spectra series sharing the frame index (None if no spectrum is loaded)
+        n_rows = len(self.frame)
         if (flux_list is not None) and (wave_list is not None):
-            n_rows = len(self.frame)
             n_loaded = sum(flux is not None for flux in flux_list)
             if n_loaded > 0:
                 if n_loaded < n_rows:

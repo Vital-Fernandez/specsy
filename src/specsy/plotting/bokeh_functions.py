@@ -3,7 +3,7 @@ import arviz as az
 import numpy as np
 import lime
 from pathlib import Path
-from specsy.plotting.plots import theme
+from specsy.plotting.format import theme, plot_vars
 from specsy.io import SpecSyError, specsy_cfg
 from lime.plotting.bokeh_plots import update_bokeh_figure
 from itertools import chain
@@ -48,7 +48,7 @@ def bokeh_trace(sampling_result, fname=None, var_list=None, exclude=None, var_la
 
     # Sort alphabetically and generate the latex notation
     var_list.sort()
-    var_latex = var_latex if var_latex is not None else specsy_cfg['latex_param_notation']
+    var_latex = var_latex if var_latex is not None else plot_vars['latex']
     latex_list = None if var_latex is None else ['$' + var_latex.get(var, var) + '$' for var in var_list]
     mapped_variables = az.labels.MapLabeller(var_name_map=dict(zip(var_list, latex_list)))
 
@@ -105,7 +105,7 @@ def bokeh_scatter_matrix(sampling_result, fname=None, var_list=None, exclude=Non
 
     # Sort alphabetically and generate the latex notation
     var_list.sort()
-    var_latex = var_latex if var_latex is not None else specsy_cfg['latex_param_notation']
+    var_latex = var_latex if var_latex is not None else plot_vars['latex']
     latex_list = None if var_latex is None else ['$' + var_latex.get(var, var) + '$' for var in var_list]
     mapped_variables = az.labels.MapLabeller(var_name_map=dict(zip(var_list, latex_list)))
 
